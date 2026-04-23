@@ -2,34 +2,36 @@ using System.Diagnostics;
 
 namespace ProductCatalog.Api.Middleware;
 
+// Logs request details and response time for every HTTP request.
 public class RequestLoggingMiddleware
 {
-    private readonly RequestDelegate _next;
+    private readonly RequestDelegate _nextDelegate;
     private readonly ILogger<RequestLoggingMiddleware> _logger;
 
-    public RequestLoggingMiddleware(RequestDelegate next, ILogger<RequestLoggingMiddleware> logger)
+    public RequestLoggingMiddleware(RequestDelegate nextDelegate, ILogger<RequestLoggingMiddleware> logger)
     {
-        _next = next;
+        _nextDelegate = nextDelegate;
         _logger = logger;
     }
 
-    public async Task InvokeAsync(HttpContext context)
+    public async Task InvokeAsync(HttpContext httpContext)
     {
-        var sw = Stopwatch.StartNew();
+        Stopwatch timer = Stopwatch.StartNew();
         
         try
         {
-            await _next(context);
+            await _nextDelegate(httpContext);
         }
         finally
         {
-            sw.Stop();
+            timer.Stop();
+            
             _logger.LogInformation(
                 "HTTP {RequestMethod} {RequestPath} completed in {ElapsedMilliseconds} ms with status code {StatusCode}",
-                context.Request.Method,
-                context.Request.Path,
-                sw.ElapsedMilliseconds,
-                context.Response.StatusCode);
+                httpContext.Request.Method,
+                httpContext.Request.Path,
+                timer.ElapsedMilliseconds,
+                httpContext.Response.StatusCode);
         }
     }
 }

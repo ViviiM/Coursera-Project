@@ -5,23 +5,22 @@ using ProductCatalog.Api.Models;
 
 namespace ProductCatalog.Api.Controllers;
 
+// Handles product-related HTTP requests.
 [ApiController]
 [Route("api/[controller]")]
 [Produces("application/json")]
 public class ProductsController : ControllerBase
 {
-    private readonly ProductDbContext _context;
+    private readonly ProductDbContext _dbContext;
     private readonly ILogger<ProductsController> _logger;
 
-    public ProductsController(ProductDbContext context, ILogger<ProductsController> logger)
+    public ProductsController(ProductDbContext dbContext, ILogger<ProductsController> logger)
     {
-        _context = context;
+        _dbContext = dbContext;
         _logger = logger;
     }
 
-    /// <summary>
-    /// Gets a paginated list of products, optionally filtered by name.
-    /// </summary>
+    // Returns a paginated list of products. Can optionally filter by product name.
     [HttpGet]
     [ProducesResponseType(typeof(IEnumerable<ProductResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IEnumerable<ProductResponse>>> GetProducts(
@@ -31,25 +30,27 @@ public class ProductsController : ControllerBase
     {
         _logger.LogInformation("Getting products page {Page} with size {PageSize}", page, pageSize);
 
-        var query = _context.Products.AsQueryable();
+        IQueryable<Product> productsQuery = _dbContext.Products.AsQueryable();
 
+        // If the user provided a name filter, apply it here
         if (!string.IsNullOrWhiteSpace(nameFilter))
         {
-            query = query.Where(p => p.Name.Contains(nameFilter));
+            productsQuery = productsQuery.Where(product => product.Name.Contains(nameFilter));
         }
 
-        var products = await query
-            .Skip((page - 1) * pageSize)
+        int skipAmount = (page - 1) * pageSize;
+
+        // Fetch from DB and map to the response model
+        List<ProductResponse> pagedProducts = await productsQuery
+            .Skip(skipAmount)
             .Take(pageSize)
-            .Select(p => new ProductResponse(p.Id, p.Name, p.Price, p.Category))
+            .Select(product => new ProductResponse(product.Id, product.Name, product.Price, product.Category))
             .ToListAsync();
 
-        return Ok(products);
+        return Ok(pagedProducts);
     }
 
-    /// <summary>
-    /// Gets a specific product by ID.
-    /// </summary>
+    // Fetches a single product by its unique ID.
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -57,20 +58,25 @@ public class ProductsController : ControllerBase
     {
         _logger.LogInformation("Getting product with ID {Id}", id);
 
-        var product = await _context.Products.FindAsync(id);
+        Product? existingProduct = await _dbContext.Products.FindAsync(id);
 
-        if (product == null)
+        // If product not found, return 404 Not Found.
+        if (existingProduct is null)
         {
             _logger.LogWarning("Product with ID {Id} not found", id);
             return NotFound();
         }
 
-        return Ok(new ProductResponse(product.Id, product.Name, product.Price, product.Category));
+        ProductResponse response = new ProductResponse(
+            existingProduct.Id, 
+            existingProduct.Name, 
+            existingProduct.Price, 
+            existingProduct.Category);
+
+        return Ok(response);
     }
 
-    /// <summary>
-    /// Creates a new product.
-    /// </summary>
+    // Creates a new product in the catalog.
     [HttpPost]
     [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -78,25 +84,28 @@ public class ProductsController : ControllerBase
     {
         _logger.LogInformation("Creating new product with name {Name}", request.Name);
 
-        var product = new Product
+        Product newProduct = new Product
         {
             Name = request.Name,
             Price = request.Price,
             Category = request.Category
         };
 
-        _context.Products.Add(product);
-        await _context.SaveChangesAsync();
+        _dbContext.Products.Add(newProduct);
+        await _dbContext.SaveChangesAsync();
 
-        var response = new ProductResponse(product.Id, product.Name, product.Price, product.Category);
-        _logger.LogInformation("Created product with ID {Id}", product.Id);
+        _logger.LogInformation("Created product with ID {Id}", newProduct.Id);
 
-        return CreatedAtAction(nameof(GetProduct), new { id = product.Id }, response);
+        ProductResponse response = new ProductResponse(
+            newProduct.Id, 
+            newProduct.Name, 
+            newProduct.Price, 
+            newProduct.Category);
+
+        return CreatedAtAction(nameof(GetProduct), new { id = newProduct.Id }, response);
     }
 
-    /// <summary>
-    /// Updates an existing product.
-    /// </summary>
+    // Updates an existing product using the provided ID.
     [HttpPut("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -105,26 +114,27 @@ public class ProductsController : ControllerBase
     {
         _logger.LogInformation("Updating product with ID {Id}", id);
 
-        var product = await _context.Products.FindAsync(id);
-        if (product == null)
+        Product? existingProduct = await _dbContext.Products.FindAsync(id);
+        
+        // Return 404 if trying to update a product that doesn't exist
+        if (existingProduct is null)
         {
             _logger.LogWarning("Product with ID {Id} not found for update", id);
             return NotFound();
         }
 
-        product.Name = request.Name;
-        product.Price = request.Price;
-        product.Category = request.Category;
+        // Apply changes
+        existingProduct.Name = request.Name;
+        existingProduct.Price = request.Price;
+        existingProduct.Category = request.Category;
 
-        await _context.SaveChangesAsync();
+        await _dbContext.SaveChangesAsync();
 
         _logger.LogInformation("Updated product with ID {Id}", id);
         return NoContent();
     }
 
-    /// <summary>
-    /// Deletes a specific product.
-    /// </summary>
+    // Removes a product from the database.
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -132,15 +142,17 @@ public class ProductsController : ControllerBase
     {
         _logger.LogInformation("Deleting product with ID {Id}", id);
 
-        var product = await _context.Products.FindAsync(id);
-        if (product == null)
+        Product? productToDelete = await _dbContext.Products.FindAsync(id);
+        
+        // Return 404 if the product is already gone
+        if (productToDelete is null)
         {
             _logger.LogWarning("Product with ID {Id} not found for deletion", id);
             return NotFound();
         }
 
-        _context.Products.Remove(product);
-        await _context.SaveChangesAsync();
+        _dbContext.Products.Remove(productToDelete);
+        await _dbContext.SaveChangesAsync();
 
         _logger.LogInformation("Deleted product with ID {Id}", id);
         return NoContent();
